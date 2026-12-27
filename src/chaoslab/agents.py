@@ -10,7 +10,7 @@ from __future__ import annotations
 import random
 from typing import Protocol
 
-from .chaos import Network, NetworkError
+from .chaos import Network, NetworkError, Refused
 from .world import Order
 
 MAX_TRIES = 6
@@ -37,7 +37,7 @@ class OneShot:
         try:
             net.call("book", order_ref=order.ref)
             net.call("charge", order_ref=order.ref, amount=order.amount)
-        except NetworkError:
+        except (NetworkError, Refused):
             return "failed"
         return "done"
 
@@ -52,6 +52,8 @@ class Retry:
                 try:
                     net.call(tool, order_ref=order.ref, **extra)
                     break
+                except Refused:
+                    return "failed"
                 except NetworkError:
                     _backoff(net, attempt)
             else:
@@ -72,6 +74,8 @@ class CheckFirst:
                         break
                     net.call(tool, order_ref=order.ref, **extra)
                     break
+                except Refused:
+                    return "failed"
                 except NetworkError:
                     _backoff(net, attempt)
             else:
@@ -93,6 +97,8 @@ class Keyed:
                 try:
                     net.call(tool, order_ref=order.ref, idempotency_key=keys[tool], **extra)
                     break
+                except Refused:
+                    return "failed"
                 except NetworkError:
                     _backoff(net, attempt)
             else:

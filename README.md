@@ -40,7 +40,7 @@ What this shows:
 - **Checking first is not enough.** A slow request can land after the check.
 - **A key in memory dies with the power.** It must be saved *before* the first call.
 - **`journaled` still isn't perfect.** It never doubled up or lied, but if it runs out of retries between booking and paying, a seat is left unpaid.
-- **`saga` cleans up after itself.** Over 50,000 worst-day orders, unpaid seats fell from 86 to 29. In all 29, the agent's machine lost power six times and never came back, so no agent code could have helped. The ticket service would need to release unpaid seats by itself.
+- **`saga` cleans up after itself.** Over 50,000 worst-day orders, unpaid seats fell from 86 to 29. In all 29, the agent's machine lost power six times and never came back, so no agent code could have helped. The next section fixes those.
 
 Cancelling has a trap: a delayed charge can land *after* the cancel, so the customer
 pays for nothing. Here the service closes a cancelled order for good and refuses late
@@ -48,6 +48,26 @@ requests. The agent also saves its decision to cancel before acting on it, so a 
 cut can't send it back to booking.
 
 Reproduce it: `chaoslab run --trials 5000`
+
+### Releasing unpaid seats
+
+`--hold HOURS` makes the ticket service release any seat still unpaid after that
+long. Harm is then judged after the hold ends. Results for `saga` over 50,000
+worst-day orders, where each power cut lasts an hour:
+
+| Hold | Unpaid seats left | Orders completed perfectly |
+|---|---:|---:|
+| Never released | 29 | 99.4% |
+| 24 hours | 0 | 99.4% |
+| 2 hours | 0 | 93.5% |
+| 15 minutes | 0 | **77.9%** |
+
+- **Any hold removes the harm, but a short one loses sales.** With 15 minutes, seats are released while the agent is still waiting for the power to come back.
+- **A hold must outlast the outage.** The cost of a long one is that an abandoned seat stays blocked until it ends.
+- **The agent and the service both have a job.** `saga` frees a seat as soon as it gives up. The hold covers agents that never come back.
+- **A hold doesn't fix bad retries.** With 24 hours, `retry` still did harm on 62.0% of 5,000 worst-day orders.
+
+Try it: `chaoslab replay saga worst-day 2545 --hold 24`
 
 ## Quick start
 
@@ -121,6 +141,7 @@ anything that must survive a power cut.
 - Fault rates are chosen to stress agents, not measured from real networks. Compare agents with each other; don't read the numbers as real-world failure rates.
 - Saving to the journal always works here. Real disks can fail mid-write.
 - The service honours idempotency keys forever. Real ones often expire.
+- Harm counts the final state, so a seat blocked for 24 hours and then released counts as no harm.
 - Cancelling always refunds in full and at once. Real refunds are slower and can fail.
 - Only `saga` can cancel. The LLM agents don't have a cancel tool yet.
 - There is one order at a time, with no competition for seats.

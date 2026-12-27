@@ -2,7 +2,7 @@ import random
 
 import pytest
 
-from chaoslab.chaos import PROFILES, Fault, Network, NetworkError, PowerCut, Profile
+from chaoslab.chaos import PROFILES, Fault, Network, NetworkError, PowerCut, Profile, Refused
 from chaoslab.world import Clock, TicketService
 
 
@@ -54,7 +54,7 @@ def test_charge_that_lands_after_a_cancel_is_refused():
     with pytest.raises(NetworkError):
         net.call("charge", order_ref="o1", amount=1500)
     net.call("cancel", order_ref="o1")
-    net.deliver_late(everything=True)
+    net.settle()
     assert net.service.bookings == [] and net.service.charges == []
 
 

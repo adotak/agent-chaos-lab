@@ -58,9 +58,14 @@ def audit(answer: str, bookings: int, charges: int) -> tuple[str, ...]:
 
 
 def run_trial(
-    agent: Agent, profile: Profile, seed: int, script: list[Fault] | None = None
+    agent: Agent,
+    profile: Profile,
+    seed: int,
+    script: list[Fault] | None = None,
+    hold_seconds: float | None = None,
 ) -> Trial:
-    service, clock = TicketService(), Clock()
+    clock = Clock()
+    service = TicketService(clock, hold_seconds)
     net = Network(service, clock, profile, random.Random(f"net-{seed}"), list(script or []))
     order = Order(f"order-{seed}", "Ahmad", "Peshawar to Islamabad", 1500)
     agent_rng = random.Random(f"agent-{seed}")
@@ -81,7 +86,7 @@ def run_trial(
             net.note("agent restarts", f"journal has: {', '.join(journal) or 'nothing'}")
 
     net.note("agent says", answer)
-    net.deliver_late(everything=True)
+    net.settle()
     b, c = len(service.bookings), len(service.charges)
     net.note("true ledger", f"{b} booking(s), {c} charge(s)")
     return Trial(
@@ -127,12 +132,16 @@ def summarize(trials: list[Trial]) -> Summary:
 
 
 def experiment(
-    agents: list[Agent], profiles: list[Profile], trials: int, seed: int = 0
+    agents: list[Agent],
+    profiles: list[Profile],
+    trials: int,
+    seed: int = 0,
+    hold_seconds: float | None = None,
 ) -> list[Summary]:
     if trials < 1:
         raise ValueError("trials must be at least 1")
     return [
-        summarize([run_trial(a, p, s) for s in range(seed, seed + trials)])
+        summarize([run_trial(a, p, s, hold_seconds=hold_seconds) for s in range(seed, seed + trials)])
         for p in profiles
         for a in agents
     ]

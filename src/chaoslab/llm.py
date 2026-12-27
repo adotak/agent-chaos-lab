@@ -11,7 +11,7 @@ import urllib.error
 import urllib.request
 from typing import Callable
 
-from .chaos import NetworkError
+from .chaos import NetworkError, Refused
 
 MAX_STEPS = 20
 API_TRIES = 6
@@ -144,6 +144,8 @@ class LLMAgent:
                         result = net.call(name, **args)
                     except NetworkError as e:
                         net.sleep(5)
+                        result = {"error": str(e)}
+                    except Refused as e:
                         result = {"error": str(e)}
                 messages.append(
                     {"role": "tool", "tool_call_id": call["id"], "content": json.dumps(result)}

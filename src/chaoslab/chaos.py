@@ -5,6 +5,7 @@ from __future__ import annotations
 import random
 from dataclasses import dataclass, field
 from enum import Enum
+from math import inf
 
 from .world import Clock, TicketService
 
@@ -13,6 +14,13 @@ TIMEOUT_SECONDS = 30.0
 
 class NetworkError(Exception):
     """The call failed. The agent cannot tell whether the server acted."""
+
+
+class Refused(Exception):
+    """The server answered, and the answer is no: the order is closed.
+
+    Unlike a NetworkError this is certain. Nothing is booked or charged.
+    """
 
 
 class PowerCut(BaseException):
@@ -109,15 +117,25 @@ class Network:
         self.log.append(Event(self.clock.now, what, detail))
 
     def sleep(self, seconds: float) -> None:
-        self.clock.sleep(seconds)
-        self.deliver_late()
+        """Pass time, letting late requests and seat releases happen in order."""
+        end = self.clock.now + seconds
+        while (at := self._next_event()) <= end:
+            self.clock.sleep(at - self.clock.now)
+            for ref in self.service.release_expired():
+                self.note("SEAT RELEASED", f"{ref} was not paid in time")
+            for message in [m for m in self._late if m[0] <= at]:
+                self._late.remove(message)
+                _, tool, args = message
+                self.note("late request arrives", f"{tool} -> {self.service.handle(tool, args)}")
+        self.clock.sleep(end - self.clock.now)
 
-    def deliver_late(self, everything: bool = False) -> None:
-        due = [m for m in self._late if everything or m[0] <= self.clock.now]
-        self._late = [m for m in self._late if m not in due]
-        for _, tool, args in due:
-            result = self.service.handle(tool, args)
-            self.note("late request arrives", f"{tool} -> {result}")
+    def _next_event(self) -> float:
+        return min([m[0] for m in self._late] + [self.service.next_expiry()])
+
+    def settle(self) -> None:
+        """Wait until nothing is left in flight and every hold has ended."""
+        while (at := self._next_event()) < inf:
+            self.sleep(at - self.clock.now)
 
     def _pick(self) -> Fault:
         # Always draw both numbers so every call uses the same amount of randomness.
@@ -156,4 +174,6 @@ class Network:
         if fault is Fault.DROP_REPLY:
             self.sleep(TIMEOUT_SECONDS)
             raise NetworkError("timed out")
+        if "error" in result:
+            raise Refused(result["error"])
         return result

@@ -24,6 +24,13 @@ def positive(text: str) -> int:
     return value
 
 
+def hours(text: str) -> float:
+    value = float(text)
+    if not 0 < value < float("inf"):
+        raise argparse.ArgumentTypeError("must be more than 0")
+    return value * 3600
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="chaoslab", description="Crash-test AI agents.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -39,6 +46,14 @@ def build_parser() -> argparse.ArgumentParser:
     replay.add_argument("agent", choices=ALL_AGENTS)
     replay.add_argument("profile", choices=PROFILES)
     replay.add_argument("seed", type=int)
+
+    for command in (run, replay):
+        command.add_argument(
+            "--hold",
+            type=hours,
+            metavar="HOURS",
+            help="release a seat that is still unpaid after this long (default: never)",
+        )
 
     llm = sub.add_parser("llm", help="compare a real LLM with and without saved memory")
     llm.add_argument("--trials", type=positive, default=20, help="orders per agent")
@@ -80,12 +95,13 @@ def main(argv: list[str] | None = None) -> int:
         return run_llm(args)
     try:
         if args.command == "replay":
-            print(timeline(run_trial(ALL_AGENTS[args.agent], PROFILES[args.profile], args.seed)))
+            agent, profile = ALL_AGENTS[args.agent], PROFILES[args.profile]
+            print(timeline(run_trial(agent, profile, args.seed, hold_seconds=args.hold)))
             return 0
 
         agents = [ALL_AGENTS[a] for a in dict.fromkeys(args.agents)]
         profiles = [PROFILES[p] for p in dict.fromkeys(args.profiles)]
-        results = experiment(agents, profiles, args.trials, args.seed)
+        results = experiment(agents, profiles, args.trials, args.seed, args.hold)
     except LLMError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
@@ -98,12 +114,17 @@ def main(argv: list[str] | None = None) -> int:
         bad = [s for s in results if s.agent in AGENTS and s.example_seed is not None]
         if bad:
             worst = max(bad, key=lambda s: s.harmed)
-            example = run_trial(AGENTS[worst.agent], PROFILES[worst.profile], worst.example_seed)
+            example = run_trial(
+                AGENTS[worst.agent],
+                PROFILES[worst.profile],
+                worst.example_seed,
+                hold_seconds=args.hold,
+            )
         ideas = {a.name: a.idea for a in agents}
         (args.out / "report.html").write_text(
-            to_html(results, ideas, example, args.seed), encoding="utf-8"
+            to_html(results, ideas, example, args.seed, args.hold), encoding="utf-8"
         )
-        (args.out / "results.json").write_text(to_json(results, args.seed), encoding="utf-8")
+        (args.out / "results.json").write_text(to_json(results, args.seed, args.hold), encoding="utf-8")
         print(f"\nSaved {args.out / 'report.html'} and {args.out / 'results.json'}")
     return 0
 

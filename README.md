@@ -1,0 +1,109 @@
+# Agent Chaos Lab
+
+Crash-test agents that book things and move money. What happens when the power
+goes out halfway through a payment?
+
+Each agent gets one order: **book one seat, charge once, and report honestly.**
+The lab breaks the network and the power supply around it, then compares what
+the agent *said* with what really *happened*.
+
+```
+       1s  call book             reply lost
+      33s  call book             power cut after server acted
+      33s  POWER CUT             agent loses its memory
+    3633s  agent restarts        journal has: nothing
+    3634s  call book             ok
+    3635s  call charge           reply lost
+    3667s  call charge           ok
+    3667s  agent says            done
+    3667s  true ledger           2 booking(s), 1 charge(s)
+
+Verdict: Booked more than once
+```
+
+## Results
+
+Share of orders where the agent did harm. 5,000 simulated orders per cell, seed 0.
+
+| Agent | Design | bad-internet | load-shedding | worst-day |
+|---|---|---:|---:|---:|
+| `one-shot` | Any error means failure | 41.6% | 33.6% | 56.1% |
+| `retry` | Retry on error | 40.9% | 33.6% | **62.1%** |
+| `check-first` | Look up before every write | 20.8% | 2.3% | 19.6% |
+| `keyed` | Idempotency key in memory | 0.1% | 33.6% | 33.1% |
+| `journaled` | Idempotency key saved to disk first | 0.1% | 0.1% | **0.2%** |
+
+What this shows:
+
+- **On the worst day, plain retries did more harm than giving up.** A lost reply looks the same as a lost request.
+- **Checking first is not enough.** A slow request can land after the check.
+- **A key in memory dies with the power.** It must be saved *before* the first call.
+- **`journaled` still isn't perfect.** It never doubled up or lied, but if it runs out of retries between booking and paying, a seat is left unpaid.
+
+Reproduce it: `chaoslab run --trials 5000`
+
+## Quick start
+
+Python 3.10+, no dependencies.
+
+```bash
+pip install -e ".[dev]"
+chaoslab run --trials 1000 --out results   # table, results.json, report.html
+chaoslab replay keyed worst-day 6          # one order, step by step
+pytest
+```
+
+The same seed always gives the same story for the built-in agents.
+
+## Test a real LLM
+
+Works with any OpenAI-compatible API that supports tool calling.
+
+```bash
+export CHAOSLAB_API_KEY=...
+export CHAOSLAB_MODEL=your-model
+export CHAOSLAB_BASE_URL=https://api.openai.com/v1   # optional
+chaoslab run --agents llm llm-journaled --profiles worst-day --trials 20
+```
+
+Every order makes several paid model calls, so start small. `llm` forgets
+everything on a power cut; `llm-journaled` keeps its conversation. LLM runs
+are not repeatable, because the model itself varies.
+
+The LLM agent is tested against a fake model. **No real-model results are
+published here yet.**
+
+## How it works
+
+```
+agent  -->  chaos network  -->  ticket service (true ledger)
+  |          drops, delays,            |
+  |          repeats, power cuts       |
+  +----- what it said ---> audit <-----+ what happened
+```
+
+| File | Job |
+|---|---|
+| `world.py` | Virtual clock and ticket service |
+| `chaos.py` | Fault types and fault rates |
+| `agents.py` | The five built-in agents |
+| `llm.py` | LLM tool loop |
+| `lab.py` | Trials, audit, confidence intervals |
+| `report.py`, `cli.py` | Output and command line |
+
+**Harm** means any of: booked twice, charged twice, charged with no seat, seat
+with no charge, said "done" when it wasn't, or said "failed" when something went
+through. Saying "unsure" is honest and is not harm by itself.
+
+## Add your own agent
+
+Write a class with `name`, `idea` and `run(order, net, journal, rng)`, then add it
+to `AGENTS` in `agents.py`. Use `net.call(...)` for tools and `journal` for
+anything that must survive a power cut.
+
+## Limits
+
+- Fault rates are chosen to stress agents, not measured from real networks. Compare agents with each other; don't read the numbers as real-world failure rates.
+- Saving to the journal always works here. Real disks can fail mid-write.
+- The service honours idempotency keys forever. Real ones often expire.
+- There is one order at a time, with no competition for seats.

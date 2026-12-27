@@ -1,4 +1,4 @@
-"""Five agents with the same job. Each one fixes a weakness of the one before.
+"""Six agents with the same job. Each one fixes a weakness of the one before.
 
 Job: book exactly one seat, charge exactly once, and tell the user the truth.
 An agent answers "done", "failed" (nothing happened) or "unsure" (a human
@@ -110,6 +110,26 @@ class Journaled(Keyed):
         return journal["keys"]
 
 
+class Saga(Journaled):
+    name = "saga"
+    idea = "Journaled, but cancels the order if it can't finish."
+
+    def run(self, order, net, journal, rng):
+        if "cancelling" not in journal:
+            if super().run(order, net, journal, rng) == "done":
+                return "done"
+            # Save the decision before acting on it. After a power cut the agent
+            # must carry on cancelling, not go back to booking.
+            journal["cancelling"] = True
+        for attempt in range(MAX_TRIES):
+            try:
+                net.call("cancel", order_ref=order.ref)
+                return "failed"
+            except NetworkError:
+                _backoff(net, attempt)
+        return "unsure"
+
+
 AGENTS: dict[str, Agent] = {
-    a.name: a for a in (OneShot(), Retry(), CheckFirst(), Keyed(), Journaled())
+    a.name: a for a in (OneShot(), Retry(), CheckFirst(), Keyed(), Journaled(), Saga())
 }

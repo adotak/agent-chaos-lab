@@ -48,6 +48,25 @@ def test_same_key_acts_once_even_when_delivered_twice():
     assert len(net.service.bookings) == 1
 
 
+def test_charge_that_lands_after_a_cancel_is_refused():
+    net = make(Fault.NONE, Fault.LATE)
+    net.call("book", order_ref="o1")
+    with pytest.raises(NetworkError):
+        net.call("charge", order_ref="o1", amount=1500)
+    net.call("cancel", order_ref="o1")
+    net.deliver_late(everything=True)
+    assert net.service.bookings == [] and net.service.charges == []
+
+
+def test_cancelling_one_order_leaves_others_alone():
+    net = make()
+    net.call("book", order_ref="o1")
+    net.call("book", order_ref="o2")
+    net.call("cancel", order_ref="o1")
+    net.call("cancel", order_ref="o1")
+    assert [r.order_ref for r in net.service.bookings] == ["o2"]
+
+
 def test_power_cut_is_not_caught_by_except_exception():
     assert not issubclass(PowerCut, Exception)
 

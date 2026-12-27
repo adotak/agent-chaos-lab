@@ -31,7 +31,8 @@ Share of orders where the agent did harm. 5,000 simulated orders per cell, seed 
 | `retry` | Retry on error | 40.9% | 33.6% | **62.1%** |
 | `check-first` | Look up before every write | 20.8% | 2.3% | 19.6% |
 | `keyed` | Idempotency key in memory | 0.1% | 33.6% | 33.1% |
-| `journaled` | Idempotency key saved to disk first | 0.1% | 0.1% | **0.2%** |
+| `journaled` | Idempotency key saved to disk first | 0.1% | 0.1% | 0.2% |
+| `saga` | `journaled`, but cancels the order if it can't finish | 0.0% | 0.1% | **0.0%** |
 
 What this shows:
 
@@ -39,6 +40,12 @@ What this shows:
 - **Checking first is not enough.** A slow request can land after the check.
 - **A key in memory dies with the power.** It must be saved *before* the first call.
 - **`journaled` still isn't perfect.** It never doubled up or lied, but if it runs out of retries between booking and paying, a seat is left unpaid.
+- **`saga` cleans up after itself.** Over 50,000 worst-day orders, unpaid seats fell from 86 to 29. In all 29, the agent's machine lost power six times and never came back, so no agent code could have helped. The ticket service would need to release unpaid seats by itself.
+
+Cancelling has a trap: a delayed charge can land *after* the cancel, so the customer
+pays for nothing. Here the service closes a cancelled order for good and refuses late
+requests. The agent also saves its decision to cancel before acting on it, so a power
+cut can't send it back to booking.
 
 Reproduce it: `chaoslab run --trials 5000`
 
@@ -94,7 +101,7 @@ agent  -->  chaos network  -->  ticket service (true ledger)
 |---|---|
 | `world.py` | Virtual clock and ticket service |
 | `chaos.py` | Fault types and fault rates |
-| `agents.py` | The five built-in agents |
+| `agents.py` | The six built-in agents |
 | `llm.py`, `llm_compare.py` | LLM tool loop, and the resumable comparison |
 | `lab.py` | Trials, audit, confidence intervals |
 | `report.py`, `cli.py` | Output and command line |
@@ -114,4 +121,6 @@ anything that must survive a power cut.
 - Fault rates are chosen to stress agents, not measured from real networks. Compare agents with each other; don't read the numbers as real-world failure rates.
 - Saving to the journal always works here. Real disks can fail mid-write.
 - The service honours idempotency keys forever. Real ones often expire.
+- Cancelling always refunds in full and at once. Real refunds are slower and can fail.
+- Only `saga` can cancel. The LLM agents don't have a cancel tool yet.
 - There is one order at a time, with no competition for seats.

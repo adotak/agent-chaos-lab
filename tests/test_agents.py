@@ -1,6 +1,6 @@
 import pytest
 
-from chaoslab.agents import AGENTS
+from chaoslab.agents import AGENTS, MAX_TRIES
 from chaoslab.chaos import PROFILES, Fault
 from chaoslab.lab import audit, experiment, run_trial, wilson
 
@@ -50,6 +50,41 @@ def test_journaled_survives_the_same_power_cut():
 def test_journaled_never_doubles_or_lies_on_the_worst_day():
     for seed in range(2000):
         t = run_trial(AGENTS["journaled"], PROFILES["worst-day"], seed)
+        assert t.bookings <= 1 and t.charges <= 1
+        assert not {"said_done_wrongly", "said_failed_wrongly", "paid_no_seat"} & set(t.harms)
+
+
+CHARGE_NEVER_WORKS = [Fault.NONE] + [Fault.SERVER_ERROR] * MAX_TRIES
+
+
+def test_journaled_leaves_an_unpaid_seat_when_payment_keeps_failing():
+    assert trial("journaled", *CHARGE_NEVER_WORKS).harms == ("unpaid_seat",)
+
+
+def test_saga_frees_the_seat_when_payment_keeps_failing():
+    t = trial("saga", *CHARGE_NEVER_WORKS)
+    assert (t.answer, t.bookings, t.charges, t.harms) == ("failed", 0, 0, ())
+
+
+def test_saga_refunds_a_charge_whose_replies_were_all_lost():
+    t = trial("saga", Fault.NONE, *[Fault.DROP_REPLY] * MAX_TRIES)
+    assert (t.answer, t.bookings, t.charges) == ("failed", 0, 0)
+
+
+@pytest.mark.parametrize("cut", [Fault.CUT_BEFORE, Fault.CUT_AFTER])
+def test_saga_keeps_cancelling_after_a_power_cut(cut):
+    t = trial("saga", *CHARGE_NEVER_WORKS, cut)
+    assert (t.answer, t.bookings, t.charges, t.harms) == ("failed", 0, 0, ())
+
+
+def test_saga_asks_for_help_when_even_cancelling_fails():
+    t = trial("saga", *CHARGE_NEVER_WORKS, *[Fault.SERVER_ERROR] * MAX_TRIES)
+    assert t.answer == "unsure" and t.harms == ("unpaid_seat",)
+
+
+def test_saga_never_doubles_or_lies_on_the_worst_day():
+    for seed in range(2000):
+        t = run_trial(AGENTS["saga"], PROFILES["worst-day"], seed)
         assert t.bookings <= 1 and t.charges <= 1
         assert not {"said_done_wrongly", "said_failed_wrongly", "paid_no_seat"} & set(t.harms)
 

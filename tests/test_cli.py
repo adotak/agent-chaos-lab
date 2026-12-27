@@ -8,7 +8,7 @@ from chaoslab.cli import main
 def test_run_writes_a_report(tmp_path, capsys):
     assert main(["run", "--trials", "50", "--out", str(tmp_path)]) == 0
     assert "journaled" in capsys.readouterr().out
-    assert len(json.loads((tmp_path / "results.json").read_text())["results"]) == 20
+    assert len(json.loads((tmp_path / "results.json").read_text())["results"]) == 24
     assert "One run that went wrong" in (tmp_path / "report.html").read_text()
 
 

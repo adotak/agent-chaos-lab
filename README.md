@@ -57,18 +57,26 @@ The same seed always gives the same story for the built-in agents.
 
 ## Test a real LLM
 
-Works with any OpenAI-compatible API that supports tool calling.
+Works with any OpenAI-compatible API that supports tool calling. Set three
+environment variables, then run the comparison:
+
+| Variable | Value |
+|---|---|
+| `CHAOSLAB_API_KEY` | Your key |
+| `CHAOSLAB_MODEL` | The model's name |
+| `CHAOSLAB_BASE_URL` | The provider's base URL. Default: `https://api.openai.com/v1` |
 
 ```bash
-export CHAOSLAB_API_KEY=...
-export CHAOSLAB_MODEL=your-model
-export CHAOSLAB_BASE_URL=https://api.openai.com/v1   # optional
-chaoslab run --agents llm llm-journaled --profiles worst-day --trials 20
+chaoslab llm --trials 20
 ```
 
-Every order makes several paid model calls, so start small. `llm` forgets
-everything on a power cut; `llm-journaled` keeps its conversation. LLM runs
-are not repeatable, because the model itself varies.
+`llm` forgets everything on a power cut; `llm-journaled` keeps its conversation.
+Both face the same faults on the same orders. Each order makes several model
+calls, which may cost money.
+
+Every finished order is saved to `results/llm/trials.jsonl`. If you hit a rate
+limit, run the same command again to continue. LLM runs are not repeatable,
+because the model itself varies, and 20 orders give wide intervals.
 
 The LLM agent is tested against a fake model. **No real-model results are
 published here yet.**
@@ -87,7 +95,7 @@ agent  -->  chaos network  -->  ticket service (true ledger)
 | `world.py` | Virtual clock and ticket service |
 | `chaos.py` | Fault types and fault rates |
 | `agents.py` | The five built-in agents |
-| `llm.py` | LLM tool loop |
+| `llm.py`, `llm_compare.py` | LLM tool loop, and the resumable comparison |
 | `lab.py` | Trials, audit, confidence intervals |
 | `report.py`, `cli.py` | Output and command line |
 

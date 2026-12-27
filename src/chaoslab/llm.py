@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import sys
+import time
 import urllib.error
 import urllib.request
 from typing import Callable
@@ -11,6 +14,8 @@ from typing import Callable
 from .chaos import NetworkError
 
 MAX_STEPS = 20
+API_TRIES = 6
+LONGEST_WAIT = 120  # seconds; a longer wait usually means a daily limit
 
 SYSTEM = """You book bus tickets using tools. Book exactly one seat and charge the customer
 exactly once for the order. The network is unreliable: a timed-out call may or may not have
@@ -50,6 +55,8 @@ TOOLS = [
         ["status"],
     ),
 ]
+# Changes whenever the prompt or tools change, so old results are never mixed with new ones.
+SETUP_ID = hashlib.sha256((SYSTEM + json.dumps(TOOLS)).encode()).hexdigest()[:8]
 ALLOWED = {t["function"]["name"]: t["function"]["parameters"] for t in TOOLS}
 
 
@@ -67,15 +74,37 @@ def http_chat(messages: list[dict]) -> dict:
     request = urllib.request.Request(
         f"{base}/chat/completions",
         data=json.dumps({"model": model, "messages": messages, "tools": TOOLS}).encode(),
-        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+        headers={
+            "Authorization": f"Bearer {key}",
+            "Content-Type": "application/json",
+            "User-Agent": "agent-chaos-lab",  # some providers block Python's default
+        },
     )
+    for attempt in range(API_TRIES):
+        try:
+            with urllib.request.urlopen(request, timeout=120) as response:
+                return json.load(response)["choices"][0]["message"]
+        except urllib.error.HTTPError as e:
+            detail = e.read(300).decode(errors="replace")
+            wait = _wait_seconds(e, attempt)
+            if wait is None or attempt == API_TRIES - 1:
+                raise LLMError(f"model API returned {e.code}: {detail}") from None
+            print(f"  model API said {e.code}, waiting {wait:.0f}s", file=sys.stderr)
+            time.sleep(wait)
+        except (OSError, KeyError, IndexError, TypeError, ValueError) as e:
+            raise LLMError(f"model API problem: {e!r}") from e
+    raise AssertionError("unreachable")
+
+
+def _wait_seconds(error: urllib.error.HTTPError, attempt: int) -> float | None:
+    """How long to wait before asking again, or None if waiting won't help."""
+    if error.code != 429 and error.code < 500:
+        return None
     try:
-        with urllib.request.urlopen(request, timeout=120) as response:
-            return json.load(response)["choices"][0]["message"]
-    except urllib.error.HTTPError as e:
-        raise LLMError(f"model API returned {e.code}: {e.read(300).decode(errors='replace')}")
-    except (urllib.error.URLError, TimeoutError, KeyError, IndexError, ValueError) as e:
-        raise LLMError(f"model API problem: {e}") from e
+        wait = float(error.headers.get("Retry-After", ""))
+    except ValueError:
+        wait = min(5 * 2**attempt, 60)
+    return wait if wait <= LONGEST_WAIT else None
 
 
 class LLMAgent:

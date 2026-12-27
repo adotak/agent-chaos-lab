@@ -1,8 +1,9 @@
-"""Command line: `chaoslab run`, `chaoslab replay`."""
+"""Command line: `chaoslab run`, `chaoslab replay`, `chaoslab llm`."""
 
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -10,6 +11,7 @@ from .agents import AGENTS
 from .chaos import PROFILES
 from .lab import experiment, run_trial
 from .llm import LLMAgent, LLMError
+from .llm_compare import breakdown, compare, load
 from .report import text_table, timeline, to_html, to_json
 
 ALL_AGENTS = {**AGENTS, **{a.name: a for a in (LLMAgent(False), LLMAgent(True))}}
@@ -37,11 +39,45 @@ def build_parser() -> argparse.ArgumentParser:
     replay.add_argument("agent", choices=ALL_AGENTS)
     replay.add_argument("profile", choices=PROFILES)
     replay.add_argument("seed", type=int)
+
+    llm = sub.add_parser("llm", help="compare a real LLM with and without saved memory")
+    llm.add_argument("--trials", type=positive, default=20, help="orders per agent")
+    llm.add_argument("--seed", type=int, default=0)
+    llm.add_argument("--profile", choices=PROFILES, default="worst-day")
+    llm.add_argument("--out", type=Path, default=Path("results/llm"))
     return parser
+
+
+def run_llm(args: argparse.Namespace) -> int:
+    model = os.environ.get("CHAOSLAB_MODEL", "")
+    path = args.out / "trials.jsonl"
+    seeds = range(args.seed, args.seed + args.trials)
+    agents = [LLMAgent(False), LLMAgent(True)]
+    error = None
+    try:
+        compare(agents, PROFILES[args.profile], seeds, model, path)
+    except (LLMError, KeyboardInterrupt) as e:
+        error = str(e) or "stopped by you"
+
+    trials = load(path, model, args.profile, seeds)
+    # Only count orders both agents finished, so they faced the same faults.
+    seen = [{t.seed for t in trials if t.agent == a.name} for a in agents]
+    paired = [t for t in trials if t.seed in seen[0] & seen[1]]
+    if paired:
+        print(f"\n{model}, {args.profile}, {len(paired) // 2} orders each\n")
+        print(breakdown(paired))
+        print(f"\nEvery order is saved step by step in {path}")
+    if error:
+        print(f"\nerror: {error}", file=sys.stderr)
+        print("Finished orders are saved. Run the same command to continue.", file=sys.stderr)
+        return 2
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.command == "llm":
+        return run_llm(args)
     try:
         if args.command == "replay":
             print(timeline(run_trial(ALL_AGENTS[args.agent], PROFILES[args.profile], args.seed)))
